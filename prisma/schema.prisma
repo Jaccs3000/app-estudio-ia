@@ -1,0 +1,120 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id          String       @id @default(cuid())
+  name        String
+  role        String       @default("standard")
+  avatarPath  String?
+  createdAt   DateTime     @default(now())
+  updatedAt   DateTime     @updatedAt
+  documents   Document[]
+  questionSets QuestionSet[]
+  questions   Question[]
+  evaluations Evaluation[]
+}
+
+model AppSetting {
+  key   String @id
+  value String
+}
+
+model QuestionTypeSetting {
+  type    String  @id
+  enabled Boolean @default(true)
+}
+
+model Document {
+  id           String     @id @default(cuid())
+  userId       String
+  originalName String
+  storedPath   String
+  extension    String
+  size         Int
+  topic        String
+  description  String?
+  pageCount    Int?
+  status       String     @default("ready")
+  extractedText String?
+  createdAt    DateTime   @default(now())
+  user         User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  questions    Question[]
+}
+
+model QuestionSet {
+  id          String       @id @default(cuid())
+  userId      String
+  topic       String
+  sourceType  String
+  description String?
+  aiModel     String?
+  promptTokens Int?
+  completionTokens Int?
+  totalTokens Int?
+  fallbackUsed Boolean @default(false)
+  createdAt   DateTime     @default(now())
+  user        User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  questions   Question[]
+  evaluations Evaluation[]
+}
+
+model Question {
+  id                 String       @id @default(cuid())
+  userId             String
+  questionSetId      String?
+  topic              String
+  sourceType         String
+  documentId         String?
+  documentName       String?
+  pageNumber         Int?
+  type               String
+  difficulty         String
+  contentJson        String
+  optionsJson        String?
+  correctAnswersJson String
+  explanation        String
+  citationJson       String?
+  active             Boolean      @default(true)
+  createdAt          DateTime     @default(now())
+  user               User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  questionSet         QuestionSet? @relation(fields: [questionSetId], references: [id], onDelete: SetNull)
+  document           Document?    @relation(fields: [documentId], references: [id], onDelete: SetNull)
+  answers            EvaluationAnswer[]
+}
+
+model Evaluation {
+  id             String             @id @default(cuid())
+  userId         String
+  questionSetId  String?
+  topic          String
+  sourceType     String
+  difficulty     String
+  totalQuestions Int
+  correctScore   Float
+  grade          Float
+  isRetry        Boolean            @default(false)
+  createdAt      DateTime           @default(now())
+  user           User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  questionSet     QuestionSet?       @relation(fields: [questionSetId], references: [id], onDelete: SetNull)
+  answers        EvaluationAnswer[]
+}
+
+model EvaluationAnswer {
+  id                String     @id @default(cuid())
+  evaluationId      String
+  questionId        String
+  userAnswerJson    String
+  correctAnswerJson String
+  score             Float
+  isCorrect         Boolean
+  explanation       String
+  createdAt         DateTime   @default(now())
+  evaluation        Evaluation @relation(fields: [evaluationId], references: [id], onDelete: Cascade)
+  question          Question   @relation(fields: [questionId], references: [id], onDelete: Cascade)
+}

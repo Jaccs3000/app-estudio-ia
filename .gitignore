@@ -1,0 +1,17 @@
+node_modules/
+.next/
+dist/
+.env
+prisma/dev.db
+storage/documents/*
+!storage/documents/.gitkeep
+*.log
+*.err.log
+debug-last-openai-generation.json
+tsconfig.tsbuildinfo
+test-results/
+public/uploads/*
+!public/uploads/.gitkeep
+!public/uploads/avatars/
+public/uploads/avatars/*
+!public/uploads/avatars/.gitkeep

@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Word">
+  <rect width="64" height="64" rx="14" fill="#eff6ff"/>
+  <path d="M19 8h20l11 12v36H19z" fill="#fff" stroke="#2563eb" stroke-width="2"/>
+  <path d="M39 8v13h11" fill="none" stroke="#2563eb" stroke-width="2" stroke-linejoin="round"/>
+  <rect x="11" y="25" width="33" height="28" rx="6" fill="#2563eb"/>
+  <text x="27.5" y="45" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="22" font-weight="900" fill="#fff">W</text>
+</svg>
