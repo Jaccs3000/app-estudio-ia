@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
-import { estimatePageNumber, selectDocumentContent } from "@/lib/documents";
+import { estimatePageNumber, parsePageRanges, selectDocumentByKeywords, selectDocumentContent, selectDocumentPages } from "@/lib/documents";
 import { generateQuestionsWithAI, isUsableGeneratedQuestion, reviewQuestionsWithAI } from "@/lib/openai";
 import { getAIModelSetting, getEnabledQuestionTypes, getNumberSetting, getSetting } from "@/lib/settings";
 
@@ -12,6 +12,7 @@ export async function POST(request: Request) {
     const sourceType = body.sourceType as "topic" | "document";
     const difficulty = body.difficulty as "facil" | "media" | "dificil";
     const documentIds = Array.isArray(body.documentIds) ? body.documentIds as string[] : [];
+    const documentSelections = normalizeDocumentSelections(body.documentSelections);
 
     if (!userId || !topic || !sourceType || !difficulty) {
       return NextResponse.json({ error: "Faltan datos para generar preguntas." }, { status: 400 });
@@ -28,24 +29,36 @@ export async function POST(request: Request) {
 
     let generated;
     let sourceDocuments: Array<{ id: string; originalName: string; extractedText?: string | null; pageCount?: number | null }> = [];
+    let selectedDocumentsForGeneration: Array<{ selection: unknown }> = [];
     if (sourceType === "document") {
       const docs = await prisma.document.findMany({ where: { id: { in: documentIds }, userId } });
       if (docs.length === 0) return NextResponse.json({ error: "No hay documentos validos." }, { status: 400 });
       sourceDocuments = docs.map((doc) => ({ id: doc.id, originalName: doc.originalName, extractedText: doc.extractedText, pageCount: doc.pageCount }));
-      const combinedText = docs.map((doc) => `Documento: ${doc.originalName}\n${selectDocumentContent(doc.extractedText ?? "")}`).join("\n\n---\n\n");
+      let selectedDocuments;
+      try {
+        selectedDocuments = docs.map((doc) => selectDocumentForGeneration(doc, documentSelections[doc.id]));
+      } catch (error) {
+        return NextResponse.json({ error: error instanceof Error ? error.message : "Seleccion de documento invalida." }, { status: 400 });
+      }
+      selectedDocumentsForGeneration = selectedDocuments;
+      const invalidSelection = selectedDocuments.find((item) => !item.text.trim() || item.text.trim().length < 80);
+      if (invalidSelection) {
+        return NextResponse.json({ error: `No se encontró contenido suficiente para ${invalidSelection.document.originalName}. Ajusta el rango o tema seleccionado.` }, { status: 400 });
+      }
+      const combinedText = selectedDocuments.map((item) => `Documento: ${item.document.originalName}\n${item.text}`).join("\n\n---\n\n");
       if (combinedText.replace(/Documento:.*?\n/g, "").trim().length < 80) {
         return NextResponse.json({ error: "No se pudo extraer suficiente texto del documento para generar preguntas confiables." }, { status: 400 });
       }
       const perDocumentMax = Math.max(6, Math.ceil(maxQuestions / docs.length));
-      const generations = await Promise.all(docs.map((doc) => generateQuestionsWithAI({
+      const generations = await Promise.all(selectedDocuments.map((item) => generateQuestionsWithAI({
           topic,
           sourceType,
           difficulty,
           enabledTypes: enabledWithoutText,
           maxQuestions: perDocumentMax,
           model,
-          documentName: doc.originalName,
-          documentText: `Documento: ${doc.originalName}\n${selectDocumentContent(doc.extractedText ?? "")}`
+          documentName: item.document.originalName,
+          documentText: `Documento: ${item.document.originalName}\n${item.text}`
         })));
       const combinedDisplayTopic = buildCombinedDocumentTopic(
         generations.map((item) => item.displayTopic || item.topic),
@@ -89,7 +102,8 @@ export async function POST(request: Request) {
         promptTokens: generated.usage?.promptTokens ?? null,
         completionTokens: generated.usage?.completionTokens ?? null,
         totalTokens: generated.usage?.totalTokens ?? null,
-        fallbackUsed: Boolean(generated.fallbackUsed)
+        fallbackUsed: Boolean(generated.fallbackUsed),
+        documentSelectionJson: sourceType === "document" ? JSON.stringify(selectedDocumentsForGeneration.map((item) => item.selection)) : null
       }
     });
     const created = [];
@@ -153,6 +167,75 @@ function sumUsage(usages: Array<{ promptTokens: number; completionTokens: number
     completionTokens: acc.completionTokens + Number(usage?.completionTokens ?? 0),
     totalTokens: acc.totalTokens + Number(usage?.totalTokens ?? 0)
   }), { promptTokens: 0, completionTokens: 0, totalTokens: 0 });
+}
+
+type DocumentSelectionInput = {
+  mode?: "all" | "pages" | "local-topic" | "ai-topic";
+  pageRange?: string;
+  topic?: string;
+};
+
+function normalizeDocumentSelections(value: unknown) {
+  if (!Array.isArray(value)) return {} as Record<string, DocumentSelectionInput>;
+  return value.reduce<Record<string, DocumentSelectionInput>>((acc, item) => {
+    if (!item || typeof item !== "object") return acc;
+    const row = item as Record<string, unknown>;
+    const documentId = String(row.documentId ?? "");
+    if (!documentId) return acc;
+    const mode = String(row.mode ?? "all") as DocumentSelectionInput["mode"];
+    acc[documentId] = {
+      mode: ["all", "pages", "local-topic", "ai-topic"].includes(mode ?? "") ? mode : "all",
+      pageRange: typeof row.pageRange === "string" ? row.pageRange : "",
+      topic: typeof row.topic === "string" ? row.topic : ""
+    };
+    return acc;
+  }, {});
+}
+
+function selectDocumentForGeneration(
+  document: { id: string; originalName: string; extractedText?: string | null; pageCount?: number | null },
+  selection?: DocumentSelectionInput
+) {
+  const mode = selection?.mode ?? "all";
+  const sourceText = document.extractedText ?? "";
+  if (mode === "pages" && selection?.pageRange?.trim()) {
+    const pages = parsePageRanges(selection.pageRange, document.pageCount);
+    return {
+      document,
+      text: selectDocumentPages(sourceText, pages, document.pageCount),
+      selection: {
+        documentId: document.id,
+        documentName: document.originalName,
+        mode,
+        pageRange: selection.pageRange,
+        pages,
+        label: `Paginas ${selection.pageRange}`
+      }
+    };
+  }
+  if ((mode === "local-topic" || mode === "ai-topic") && selection?.topic?.trim()) {
+    return {
+      document,
+      text: selectDocumentByKeywords(sourceText, selection.topic),
+      selection: {
+        documentId: document.id,
+        documentName: document.originalName,
+        mode,
+        topic: selection.topic,
+        label: `Tema: ${selection.topic}`
+      }
+    };
+  }
+  return {
+    document,
+    text: selectDocumentContent(sourceText),
+    selection: {
+      documentId: document.id,
+      documentName: document.originalName,
+      mode: "all",
+      label: "Todo el contenido"
+    }
+  };
 }
 
 function expandCitationText(sourceText: string | null | undefined, needle: string | null | undefined) {

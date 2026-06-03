@@ -7,6 +7,7 @@ const settings: Record<string, string> = {
   cant_max_preguntas_cuestionario: "20",
   cant_max_preguntas_bd: "30",
   cant_hojas_preguntas_doc: "10",
+  habilitar_extraccion_temas_documento_ia: "false",
   extensiones_documentos: "pdf,docx,txt",
   timeout_generacion_preguntas: "120000",
   timeout_analisis_documento: "120000",

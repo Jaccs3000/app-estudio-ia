@@ -96,6 +96,28 @@ export async function reviewQuestionsWithAI(questions: GeneratedQuestion[], sour
   return questions.filter((_question, index) => !rejected.has(index));
 }
 
+export async function extractDocumentTopicsWithAI(input: { documentName: string; documentText: string; model: string }) {
+  const prompt = [
+    "Extrae temas principales de un documento para que un usuario pueda escoger sobre que generar un cuestionario.",
+    "No inventes temas que no aparezcan en el texto.",
+    "Devuelve JSON estricto con este formato: {\"topics\":[\"tema 1\",\"tema 2\"]}.",
+    "Devuelve entre 4 y 10 temas, cortos, claros y en espanol.",
+    `Documento: ${input.documentName}`,
+    input.documentText
+  ].join("\n\n");
+
+  const { response, model } = await createChatCompletionWithFallback({
+    model: input.model,
+    messages: [{ role: "user", content: prompt }],
+    temperature: 0.1
+  });
+  const parsed = JSON.parse(response.choices[0]?.message?.content ?? "{\"topics\":[]}");
+  const topics = Array.isArray(parsed.topics)
+    ? parsed.topics.map((topic: unknown) => String(topic).replace(/\s+/g, " ").trim()).filter(Boolean).slice(0, 10)
+    : [];
+  return { topics, usage: normalizeUsage(response.usage), model };
+}
+
 async function createChatCompletionWithFallback(input: { model: string; messages: Array<{ role: "user"; content: string }>; temperature: number }) {
   try {
     const response = await client().chat.completions.create({

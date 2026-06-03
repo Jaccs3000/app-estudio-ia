@@ -23,7 +23,8 @@ type Question = {
   citationJson?: string | null;
 };
 type Evaluation = { id: string; topic: string; grade: number; createdAt: string; user?: User; totalQuestions: number; questionSet?: { aiModel?: string | null } | null };
-type DocumentRow = { id: string; originalName: string; topic: string; description?: string | null; pageCount?: number | null; extension?: string | null };
+type DocumentRow = { id: string; originalName: string; topic: string; description?: string | null; pageCount?: number | null; extension?: string | null; textLength?: number | null };
+type DocumentSelection = { mode: "all" | "pages" | "local-topic" | "ai-topic"; pageRange: string; topic: string };
 type CitationDetails = { documentName: string; text: string };
 type DifficultyChoice = "facil" | "media" | "dificil" | "aleatoria";
 type QuestionSetRow = {
@@ -33,6 +34,7 @@ type QuestionSetRow = {
   user?: User;
   aiModel?: string | null;
   description?: string | null;
+  documentSelection?: any;
   createdAt: string;
   totalQuestions: number;
   totalEvaluations: number;
@@ -53,6 +55,9 @@ export default function Home() {
   const [difficulty, setDifficulty] = useState<DifficultyChoice>("media");
   const [documents, setDocuments] = useState<DocumentRow[]>([]);
   const [selectedDocs, setSelectedDocs] = useState<string[]>([]);
+  const [documentSelections, setDocumentSelections] = useState<Record<string, DocumentSelection>>({});
+  const [documentTopicSuggestions, setDocumentTopicSuggestions] = useState<Record<string, string[]>>({});
+  const [documentTopicLoading, setDocumentTopicLoading] = useState<Record<string, boolean>>({});
   const [description, setDescription] = useState("");
   const [availableQuestions, setAvailableQuestions] = useState<Question[]>([]);
   const [questionSets, setQuestionSets] = useState<QuestionSetRow[]>([]);
@@ -134,11 +139,14 @@ export default function Home() {
   const parsedCurrent = current ? parseQuestion(current) : null;
   const documentTopic = documents.filter((doc) => selectedDocs.includes(doc.id)).map((doc) => doc.topic || doc.originalName.replace(/\.[^.]+$/, "")).join(" + ");
   const activeTopic = sourceType === "topic" ? topic.trim() : documentTopic;
-  const canGenerate = user && activeTopic && difficulty && (sourceType === "topic" || selectedDocs.length > 0);
   const availableByDifficulty = useMemo(() => countDifficulties(availableQuestions), [availableQuestions]);
   const summaryByDifficulty = createdSummary ?? availableByDifficulty;
   const summaryTotal = summaryByDifficulty.facil + summaryByDifficulty.media + summaryByDifficulty.dificil;
   const maxQuestionsPerAttempt = Number(settings.cant_max_preguntas_cuestionario ?? 20);
+  const maxDocumentPages = Number(settings.cant_hojas_preguntas_doc ?? 10);
+  const aiDocumentTopicsEnabled = settings.habilitar_extraccion_temas_documento_ia === "true";
+  const selectedDocumentRows = documents.filter((doc) => selectedDocs.includes(doc.id));
+  const documentSelectionProblems = validateDocumentSelections(selectedDocumentRows, documentSelections, maxDocumentPages);
   const selectedDifficultyAvailable = Math.min(maxQuestionsPerAttempt, difficulty === "aleatoria" ? summaryTotal || availableQuestions.length : summaryByDifficulty[difficulty]);
   const reportAnswers = filteredReportAnswers(resultAnswers, reportFilter);
   const compactVertical = viewportHeight < 760;
@@ -151,6 +159,8 @@ export default function Home() {
     return matchesSource && matchesSearch;
   });
   const chartHeightClass = veryCompactVertical ? "h-60 min-h-60" : compactVertical ? "h-72 min-h-72" : "h-[420px] min-h-[420px]";
+  const documentSelectionsReady = sourceType !== "document" || documentSelectionProblems.length === 0;
+  const canGenerate = user && activeTopic && difficulty && documentSelectionsReady && (sourceType === "topic" || selectedDocs.length > 0);
 
   useEffect(() => {
     setQuestionCount((currentCount) => {
@@ -158,6 +168,19 @@ export default function Home() {
       return clampQuestionCount(currentCount || selectedDifficultyAvailable, selectedDifficultyAvailable);
     });
   }, [selectedDifficultyAvailable]);
+
+  useEffect(() => {
+    setDocumentSelections((prev) => {
+      const next = { ...prev };
+      for (const doc of selectedDocumentRows) {
+        next[doc.id] = next[doc.id] ?? defaultDocumentSelection(doc, maxDocumentPages);
+      }
+      for (const id of Object.keys(next)) {
+        if (!selectedDocs.includes(id)) delete next[id];
+      }
+      return next;
+    });
+  }, [selectedDocs, documents, maxDocumentPages]);
 
   async function loadBootstrap() {
     try {
@@ -290,7 +313,14 @@ export default function Home() {
       const res = await fetch("/api/generate", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ userId: user!.id, topic: activeTopic, sourceType, difficulty, documentIds: selectedDocs })
+        body: JSON.stringify({
+          userId: user!.id,
+          topic: activeTopic,
+          sourceType,
+          difficulty,
+          documentIds: selectedDocs,
+          documentSelections: buildDocumentSelectionPayload(selectedDocumentRows, documentSelections, maxDocumentPages)
+        })
       });
       if (progressTimer) window.clearInterval(progressTimer);
       setProgress({ value: 86, label: "Guardando en base de datos" });
@@ -425,6 +455,8 @@ export default function Home() {
     setActiveQuestionSetId(null);
     setLegacyReevaluateQuestions(null);
     setSummaryFromSavedQuestionSet(false);
+    setDocumentSelections({});
+    setDocumentTopicSuggestions({});
     setResult(null);
     setResultAnswers([]);
     setDescription("");
@@ -441,7 +473,37 @@ export default function Home() {
   async function removeDocument(id: string) {
     setDocuments((prev) => prev.filter((doc) => doc.id !== id));
     setSelectedDocs((prev) => prev.filter((docId) => docId !== id));
+    setDocumentSelections((prev) => {
+      const next = { ...prev };
+      delete next[id];
+      return next;
+    });
+    setDocumentTopicSuggestions((prev) => {
+      const next = { ...prev };
+      delete next[id];
+      return next;
+    });
     await fetch(`/api/documents?id=${encodeURIComponent(id)}`, { method: "DELETE" }).catch(() => undefined);
+  }
+
+  async function extractTopicsForDocument(documentId: string) {
+    if (!user) return;
+    setDocumentTopicLoading((prev) => ({ ...prev, [documentId]: true }));
+    try {
+      const res = await fetch("/api/documents/topics", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ userId: user.id, documentId })
+      });
+      const data = await readJson(res);
+      if (!res.ok) return showNotice("error", data.error ?? "No se pudieron extraer temas.");
+      setDocumentTopicSuggestions((prev) => ({ ...prev, [documentId]: data.topics ?? [] }));
+      if (!data.topics?.length) showNotice("info", "No se encontraron temas claros en el documento.");
+    } catch (error) {
+      showNotice("error", error instanceof Error ? error.message : "No se pudieron extraer temas.");
+    } finally {
+      setDocumentTopicLoading((prev) => ({ ...prev, [documentId]: false }));
+    }
   }
 
   function openProfilePanel(profile = user) {
@@ -939,6 +1001,14 @@ export default function Home() {
           loadDocuments={loadDocuments}
           uploadDocuments={uploadDocuments}
           removeDocument={removeDocument}
+          documentSelections={documentSelections}
+          setDocumentSelections={setDocumentSelections}
+          documentTopicSuggestions={documentTopicSuggestions}
+          documentTopicLoading={documentTopicLoading}
+          extractTopicsForDocument={extractTopicsForDocument}
+          maxDocumentPages={maxDocumentPages}
+          aiDocumentTopicsEnabled={aiDocumentTopicsEnabled}
+          documentSelectionProblems={documentSelectionProblems}
           canGenerate={Boolean(canGenerate)}
           generate={generate}
           refreshQuestions={refreshQuestions}
@@ -1113,6 +1183,16 @@ export default function Home() {
             <input className="sr-only" type="checkbox" checked={adminSettingsDraft.habilitar_revision_preguntas === "true"} onChange={(event) => setAdminSettingsDraft((prev) => ({ ...prev, habilitar_revision_preguntas: String(event.target.checked) }))} />
             <span className={`grid h-12 w-12 shrink-0 place-items-center rounded-xl border-2 transition ${adminSettingsDraft.habilitar_revision_preguntas === "true" ? "border-teal-300 bg-teal-400 text-zinc-950 shadow-[0_0_24px_rgba(45,212,191,0.28)]" : "border-white/15 bg-white/5"}`}>
               {adminSettingsDraft.habilitar_revision_preguntas === "true" ? <Check size={28} strokeWidth={3.2} /> : null}
+            </span>
+          </label>
+          <label className={`card mb-5 flex max-w-2xl cursor-pointer items-center justify-between gap-4 p-4 text-sm transition ${adminSettingsDraft.habilitar_extraccion_temas_documento_ia === "true" ? "border-sky-300/45 bg-sky-400/10" : "inactive-option hover:border-sky-300/35"}`}>
+            <span>
+              <span className="block text-base font-bold">Extraer temas del documento con IA</span>
+              <span className="text-sm text-zinc-400">Permite sugerir temas usando IA. Consume tokens y reemplaza la busqueda local.</span>
+            </span>
+            <input className="sr-only" type="checkbox" checked={adminSettingsDraft.habilitar_extraccion_temas_documento_ia === "true"} onChange={(event) => setAdminSettingsDraft((prev) => ({ ...prev, habilitar_extraccion_temas_documento_ia: String(event.target.checked) }))} />
+            <span className={`grid h-12 w-12 shrink-0 place-items-center rounded-xl border-2 transition ${adminSettingsDraft.habilitar_extraccion_temas_documento_ia === "true" ? "border-sky-300 bg-sky-400 text-zinc-950 shadow-[0_0_24px_rgba(56,189,248,0.24)]" : "border-white/15 bg-white/5"}`}>
+              {adminSettingsDraft.habilitar_extraccion_temas_documento_ia === "true" ? <Check size={28} strokeWidth={3.2} /> : null}
             </span>
           </label>
           <div className="mb-3">
@@ -1436,6 +1516,62 @@ function clampQuestionCount(value: number, max: number) {
   return Math.min(Math.max(Math.round(value), 1), max);
 }
 
+function defaultDocumentSelection(doc: DocumentRow, maxDocumentPages: number): DocumentSelection {
+  if (doc.pageCount && doc.pageCount > maxDocumentPages) return { mode: "pages", pageRange: `1-${Math.min(maxDocumentPages, doc.pageCount)}`, topic: "" };
+  if (!doc.pageCount && isLongTextDocument(doc, maxDocumentPages)) return { mode: "local-topic", pageRange: "", topic: "" };
+  return { mode: "all", pageRange: "", topic: "" };
+}
+
+function buildDocumentSelectionPayload(documents: DocumentRow[], selections: Record<string, DocumentSelection>, maxDocumentPages: number) {
+  return documents.map((doc) => {
+    const selection = selections[doc.id] ?? defaultDocumentSelection(doc, maxDocumentPages);
+    return { documentId: doc.id, mode: selection.mode, pageRange: selection.pageRange, topic: selection.topic };
+  });
+}
+
+function validateDocumentSelections(documents: DocumentRow[], selections: Record<string, DocumentSelection>, maxDocumentPages: number) {
+  const problems: string[] = [];
+  for (const doc of documents) {
+    const selection = selections[doc.id] ?? defaultDocumentSelection(doc, maxDocumentPages);
+    const longDocument = Boolean(doc.pageCount && doc.pageCount > maxDocumentPages) || (!doc.pageCount && isLongTextDocument(doc, maxDocumentPages));
+    if (longDocument && selection.mode === "all") problems.push(`${doc.originalName}: el documento es muy extenso. Selecciona rango de paginas o un tema.`);
+    if (selection.mode === "pages") {
+      const parsed = parsePageRangeInput(selection.pageRange);
+      if (parsed.error) problems.push(`${doc.originalName}: ${parsed.error}`);
+      if (parsed.pages.length > maxDocumentPages) problems.push(`${doc.originalName}: el rango no puede superar ${maxDocumentPages} paginas.`);
+      if (doc.pageCount && parsed.pages.some((page) => page > doc.pageCount!)) problems.push(`${doc.originalName}: el rango supera las ${doc.pageCount} paginas detectadas.`);
+    }
+    if ((selection.mode === "local-topic" || selection.mode === "ai-topic") && selection.topic.trim().length < 3) {
+      problems.push(`${doc.originalName}: escribe un tema de al menos 3 caracteres.`);
+    }
+  }
+  return problems;
+}
+
+function isLongTextDocument(doc: DocumentRow, maxDocumentPages: number) {
+  return Number(doc.textLength ?? 0) > Math.max(1, maxDocumentPages) * 2500;
+}
+
+function parsePageRangeInput(value: string) {
+  const pages = new Set<number>();
+  const chunks = value.split(",").map((chunk) => chunk.trim()).filter(Boolean);
+  if (chunks.length === 0) return { pages: [] as number[], error: "indica un rango de paginas." };
+  for (const chunk of chunks) {
+    if (chunk.includes("-")) {
+      const [startRaw, endRaw] = chunk.split("-");
+      const start = Number(startRaw);
+      const end = Number(endRaw);
+      if (!Number.isInteger(start) || !Number.isInteger(end) || start < 1 || end < start) return { pages: [] as number[], error: `rango invalido (${chunk}).` };
+      for (let page = start; page <= end; page += 1) pages.add(page);
+    } else {
+      const page = Number(chunk);
+      if (!Number.isInteger(page) || page < 1) return { pages: [] as number[], error: `pagina invalida (${chunk}).` };
+      pages.add(page);
+    }
+  }
+  return { pages: [...pages].sort((a, b) => a - b), error: "" };
+}
+
 function pickQuestions(questions: Question[], difficulty: DifficultyChoice, amount: number) {
   if (difficulty !== "aleatoria") return questions.filter((question) => question.difficulty === difficulty).slice(0, amount);
   const buckets = {
@@ -1548,6 +1684,14 @@ function DashboardExperience({
   loadDocuments,
   uploadDocuments,
   removeDocument,
+  documentSelections,
+  setDocumentSelections,
+  documentTopicSuggestions,
+  documentTopicLoading,
+  extractTopicsForDocument,
+  maxDocumentPages,
+  aiDocumentTopicsEnabled,
+  documentSelectionProblems,
   canGenerate,
   generate,
   refreshQuestions,
@@ -1601,6 +1745,14 @@ function DashboardExperience({
   loadDocuments: () => Promise<void>;
   uploadDocuments: (files: FileList | null) => Promise<void>;
   removeDocument: (id: string) => Promise<void>;
+  documentSelections: Record<string, DocumentSelection>;
+  setDocumentSelections: (updater: Record<string, DocumentSelection> | ((prev: Record<string, DocumentSelection>) => Record<string, DocumentSelection>)) => void;
+  documentTopicSuggestions: Record<string, string[]>;
+  documentTopicLoading: Record<string, boolean>;
+  extractTopicsForDocument: (documentId: string) => Promise<void>;
+  maxDocumentPages: number;
+  aiDocumentTopicsEnabled: boolean;
+  documentSelectionProblems: string[];
   canGenerate: boolean;
   generate: () => Promise<void>;
   refreshQuestions: (nextDifficulty?: DifficultyChoice, questionSetId?: string | null, topicOverride?: string, sourceOverride?: "topic" | "document") => Promise<Question[]>;
@@ -1726,12 +1878,30 @@ function DashboardExperience({
                         </span>
                         <span className="min-w-0">
                           <span className="block truncate text-base font-bold">{doc.originalName}</span>
+                          {doc.pageCount && <span className="mt-1 block text-xs font-semibold text-sky-200">{doc.pageCount} paginas detectadas</span>}
                           <span className="mt-2 block line-clamp-4 text-sm leading-relaxed text-zinc-400">{doc.description || "Resumen no disponible."}</span>
                         </span>
+                        {active && (
+                          <DocumentScopeControls
+                            doc={doc}
+                            selection={documentSelections[doc.id] ?? defaultDocumentSelection(doc, maxDocumentPages)}
+                            setSelection={(selection) => setDocumentSelections((prev) => ({ ...prev, [doc.id]: selection }))}
+                            maxDocumentPages={maxDocumentPages}
+                            suggestions={documentTopicSuggestions[doc.id] ?? []}
+                            loading={Boolean(documentTopicLoading[doc.id])}
+                            onExtractTopics={() => extractTopicsForDocument(doc.id)}
+                            aiEnabled={aiDocumentTopicsEnabled}
+                          />
+                        )}
                       </label>
                       );
                     })}
                   </div>
+                  {documentSelectionProblems.length > 0 && (
+                    <div className="mt-3 rounded-xl border border-amber-300/35 bg-amber-400/10 p-3 text-sm text-amber-100">
+                      {documentSelectionProblems.map((problem) => <p key={problem}>{problem}</p>)}
+                    </div>
+                  )}
                 </div>
               )}
               <div className="flex flex-wrap gap-2">
@@ -1918,6 +2088,103 @@ function StepPill({ label, active, done }: { label: string; active: boolean; don
   return (
     <div className={`rounded-xl border px-4 py-3 text-base font-bold shadow-sm transition ${active ? "border-2 border-sky-400 bg-sky-400/20 text-sky-100 shadow-[0_0_24px_rgba(56,189,248,0.24)]" : done ? "border-2 border-emerald-400 bg-emerald-400/16 text-emerald-100" : "border-white/10 bg-white/5 text-zinc-400"}`}>
       {label}
+    </div>
+  );
+}
+
+function DocumentScopeControls({
+  doc,
+  selection,
+  setSelection,
+  maxDocumentPages,
+  suggestions,
+  loading,
+  onExtractTopics,
+  aiEnabled
+}: {
+  doc: DocumentRow;
+  selection: DocumentSelection;
+  setSelection: (selection: DocumentSelection) => void;
+  maxDocumentPages: number;
+  suggestions: string[];
+  loading: boolean;
+  onExtractTopics: () => void;
+  aiEnabled: boolean;
+}) {
+  const isLongDocument = Boolean(doc.pageCount && doc.pageCount > maxDocumentPages) || (!doc.pageCount && isLongTextDocument(doc, maxDocumentPages));
+  const canUsePages = Boolean(doc.pageCount);
+  const topicMode = aiEnabled ? "ai-topic" : "local-topic";
+  return (
+    <div className="mt-2 grid gap-3 rounded-xl border border-white/10 bg-black/15 p-3" onClick={(event) => event.stopPropagation()}>
+      <div>
+        <p className="text-sm font-bold">Contenido a evaluar</p>
+        <p className="mt-1 text-xs leading-relaxed text-zinc-400">
+          {isLongDocument && canUsePages
+            ? `Este documento supera ${maxDocumentPages} paginas. Selecciona un rango o un tema.`
+            : isLongDocument
+              ? "Este documento es extenso y no se pudo detectar paginas. Selecciona un tema para acotar el cuestionario."
+            : "Se usara todo el contenido, salvo que quieras acotarlo."}
+        </p>
+      </div>
+      <div className="grid gap-2">
+        <label className={`flex items-center gap-2 text-sm ${isLongDocument ? "opacity-45" : ""}`}>
+          <input type="radio" disabled={isLongDocument} checked={selection.mode === "all"} onChange={() => setSelection({ mode: "all", pageRange: "", topic: "" })} />
+          {isLongDocument ? "Todo el contenido no disponible para documentos extensos" : "Todo el contenido"}
+        </label>
+        {canUsePages && (
+          <label className="grid gap-2 text-sm">
+            <span className="flex items-center gap-2">
+              <input type="radio" checked={selection.mode === "pages"} onChange={() => setSelection({ ...selection, mode: "pages" })} />
+              Rango de paginas
+            </span>
+            {selection.mode === "pages" && (
+              <input
+                value={selection.pageRange}
+                onChange={(event) => setSelection({ ...selection, pageRange: event.target.value })}
+                className="rounded-lg border border-white/10 bg-black/30 px-3 py-2"
+                placeholder={`Ejemplo: 1-${Math.min(maxDocumentPages, doc.pageCount ?? maxDocumentPages)}`}
+              />
+            )}
+          </label>
+        )}
+        <label className="grid gap-2 text-sm">
+          <span className="flex items-center gap-2">
+            <input type="radio" checked={selection.mode === topicMode} onChange={() => setSelection({ ...selection, mode: topicMode })} />
+            Buscar por tema
+          </span>
+          {selection.mode === topicMode && (
+            <input
+              value={selection.topic}
+              onChange={(event) => setSelection({ ...selection, topic: event.target.value })}
+              className="rounded-lg border border-white/10 bg-black/30 px-3 py-2"
+              placeholder="Ejemplo: mitocondria, independencia, tabla periodica"
+            />
+          )}
+        </label>
+      </div>
+      <div className="flex flex-wrap items-center gap-2">
+        <button type="button" disabled={loading} onClick={(event) => { event.preventDefault(); onExtractTopics(); }} className="rounded-xl border border-sky-300/30 bg-sky-400/10 px-3 py-2 text-xs font-bold text-sky-100 transition hover:border-sky-300/60 hover:bg-sky-400/18 disabled:opacity-50">
+          {loading ? "Extrayendo..." : "Extraer temas del documento"}
+        </button>
+        <span className="text-xs text-zinc-500">{aiEnabled ? "Usa IA y consume tokens." : "Busqueda local sin tokens."}</span>
+      </div>
+      {suggestions.length > 0 && (
+        <div className="flex flex-wrap gap-2">
+          {suggestions.map((topic) => (
+            <button
+              key={topic}
+              type="button"
+              onClick={(event) => {
+                event.preventDefault();
+                setSelection({ ...selection, mode: topicMode, topic });
+              }}
+              className="rounded-full border border-teal-300/25 bg-teal-400/10 px-3 py-1 text-xs font-semibold text-teal-100 hover:border-teal-300/60"
+            >
+              {topic}
+            </button>
+          ))}
+        </div>
+      )}
     </div>
   );
 }

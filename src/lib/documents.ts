@@ -87,6 +87,69 @@ export function selectDocumentContent(text: string, maxChars = 24000) {
   return [first, middle, last].join("\n\n[...salto distribuido del documento...]\n\n");
 }
 
+export function selectDocumentPages(text: string, pages: number[], pageCount?: number | null, maxChars = 24000) {
+  if (!text.trim() || pages.length === 0 || !pageCount || pageCount <= 0) return selectDocumentContent(text, maxChars);
+  const charsPerPage = Math.max(1, Math.ceil(text.length / pageCount));
+  const chunks = pages.map((page) => {
+    const start = Math.max(0, (page - 1) * charsPerPage);
+    const end = Math.min(text.length, page * charsPerPage);
+    return `[Pagina ${page}]\n${text.slice(start, end).trim()}`;
+  }).filter((chunk) => chunk.trim().length > 0);
+  return selectDocumentContent(chunks.join("\n\n"), maxChars);
+}
+
+export function selectDocumentByKeywords(text: string, query: string, maxChars = 24000) {
+  const clean = text.replace(/\s+/g, " ").trim();
+  const terms = query.split(/[,;]+/).map((term) => normalizeForSearch(term)).filter((term) => term.length >= 3);
+  if (!clean || terms.length === 0) return "";
+  const normalized = normalizeForSearch(clean);
+  const windows: Array<{ index: number; text: string }> = [];
+  for (const term of terms) {
+    let searchFrom = 0;
+    let found = normalized.indexOf(term, searchFrom);
+    let matches = 0;
+    while (found >= 0 && matches < 6) {
+      const start = Math.max(0, found - 900);
+      const end = Math.min(clean.length, found + Math.max(term.length, 1200));
+      windows.push({ index: found, text: clean.slice(start, end).trim() });
+      searchFrom = found + term.length;
+      found = normalized.indexOf(term, searchFrom);
+      matches += 1;
+    }
+  }
+  const deduped: string[] = [];
+  for (const window of windows.sort((a, b) => a.index - b.index)) {
+    if (!deduped.some((item) => item.includes(window.text.slice(80, 240)) || window.text.includes(item.slice(80, 240)))) {
+      deduped.push(window.text);
+    }
+  }
+  return selectDocumentContent(deduped.join("\n\n[...fragmento relacionado...]\n\n"), maxChars);
+}
+
+export function suggestLocalDocumentTopics(text: string, limit = 8) {
+  const normalized = normalizeForSearch(text);
+  const stopWords = new Set([
+    "para", "como", "con", "por", "una", "uno", "unos", "unas", "del", "las", "los", "que", "esta", "este", "estos", "estas", "desde", "sobre", "entre", "tambien", "también", "donde",
+    "the", "and", "for", "with", "that", "this", "from", "wikipedia", "enciclopedia", "libre", "https", "http", "www", "wiki", "org", "html"
+  ]);
+  const words = normalized.match(/[a-z0-9áéíóúñü]{4,}/gi) ?? [];
+  const phrases = new Map<string, number>();
+  for (let size = 1; size <= 3; size += 1) {
+    for (let index = 0; index <= words.length - size; index += 1) {
+      const part = words.slice(index, index + size);
+      if (part.some((word) => stopWords.has(word) || /^\d+$/.test(word))) continue;
+      const phrase = part.join(" ");
+      if (/(https?|www|wiki|wikipedia|enciclopedia|libre)/i.test(phrase)) continue;
+      phrases.set(phrase, (phrases.get(phrase) ?? 0) + (size === 1 ? 1 : size + 1));
+    }
+  }
+  return [...phrases.entries()]
+    .filter(([phrase, score]) => score >= 2 && phrase.length >= 4)
+    .sort((a, b) => b[1] - a[1] || b[0].length - a[0].length)
+    .slice(0, limit)
+    .map(([phrase]) => titlePhrase(phrase));
+}
+
 export function estimatePageNumber(text: string | null | undefined, needle: string | null | undefined, pageCount?: number | null) {
   if (!text?.trim()) return null;
   const normalizedText = normalizeForSearch(text);
@@ -117,4 +180,8 @@ function normalizeForSearch(value: string) {
     .replace(/\s+/g, " ")
     .trim()
     .toLowerCase();
+}
+
+function titlePhrase(value: string) {
+  return value.split(" ").map((word) => word.charAt(0).toUpperCase() + word.slice(1)).join(" ");
 }

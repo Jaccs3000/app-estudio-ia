@@ -37,6 +37,7 @@ export async function GET(request: Request) {
         sourceType: set.sourceType,
         description: set.description,
         aiModel: set.aiModel,
+        documentSelection: set.documentSelectionJson ? JSON.parse(set.documentSelectionJson) : null,
         user: { id: set.user.id, name: set.user.name, role: set.user.role, avatarPath: set.user.avatarPath },
         createdAt: set.createdAt,
         totalQuestions: set._count.questions,

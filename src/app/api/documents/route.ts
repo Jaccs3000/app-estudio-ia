@@ -12,7 +12,9 @@ export async function GET(request: Request) {
     where: user?.role === "admin" ? {} : { userId },
     orderBy: { createdAt: "desc" }
   });
-  return NextResponse.json({ documents });
+  return NextResponse.json({
+    documents: documents.map(serializeDocument)
+  });
 }
 
 export async function POST(request: Request) {
@@ -44,7 +46,7 @@ export async function POST(request: Request) {
       extractedText: extracted.text
     }
   });
-  return NextResponse.json({ document });
+  return NextResponse.json({ document: serializeDocument(document) });
 }
 
 export async function DELETE(request: Request) {
@@ -56,4 +58,32 @@ export async function DELETE(request: Request) {
   await prisma.document.delete({ where: { id } });
   await fs.unlink(document.storedPath).catch(() => undefined);
   return NextResponse.json({ ok: true });
+}
+
+function serializeDocument(document: {
+  id: string;
+  userId: string;
+  originalName: string;
+  extension: string;
+  size: number;
+  topic: string;
+  description: string | null;
+  pageCount: number | null;
+  status: string;
+  extractedText: string | null;
+  createdAt: Date;
+}) {
+  return {
+    id: document.id,
+    userId: document.userId,
+    originalName: document.originalName,
+    extension: document.extension,
+    size: document.size,
+    topic: document.topic,
+    description: document.description,
+    pageCount: document.pageCount,
+    status: document.status,
+    textLength: document.extractedText?.length ?? 0,
+    createdAt: document.createdAt
+  };
 }

@@ -18,6 +18,9 @@ export async function POST(request: Request) {
   for (const key of ["cant_max_preguntas_bd", "cant_max_preguntas_cuestionario", "cant_hojas_preguntas_doc", "history_page_size"]) {
     if (body[key] !== undefined) settings[key] = String(body[key]);
   }
+  if (body.habilitar_extraccion_temas_documento_ia !== undefined) {
+    settings.habilitar_extraccion_temas_documento_ia = String(body.habilitar_extraccion_temas_documento_ia === "true" || body.habilitar_extraccion_temas_documento_ia === true);
+  }
   if (body.habilitar_revision_preguntas !== undefined) {
     settings.habilitar_revision_preguntas = String(body.habilitar_revision_preguntas);
   }

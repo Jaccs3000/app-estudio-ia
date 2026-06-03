@@ -58,6 +58,7 @@ model QuestionSet {
   completionTokens Int?
   totalTokens Int?
   fallbackUsed Boolean @default(false)
+  documentSelectionJson String?
   createdAt   DateTime     @default(now())
   user        User         @relation(fields: [userId], references: [id], onDelete: Cascade)
   questions   Question[]
