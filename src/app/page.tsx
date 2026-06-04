@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { motion } from "framer-motion";
-import { Bar, BarChart, CartesianGrid, Cell, LabelList, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+import { Bar, BarChart, CartesianGrid, Cell, LabelList, Tooltip, XAxis, YAxis } from "recharts";
 import { ArrowLeft, ArrowRight, BookOpen, Check, CheckCircle2, File as FileIcon, FileSearch, FileText, Home as HomeIcon, Loader2, Moon, Settings, Sparkles, Sun, Trash2, Upload, UserRound, XCircle } from "lucide-react";
 import { useTheme } from "next-themes";
 import { gradeColor, initials, normalizeAnswer } from "@/lib/utils";
@@ -1865,16 +1865,22 @@ function DashboardExperience({
                     {documents.map((doc) => {
                       const active = selectedDocs.includes(doc.id);
                       return (
-                      <label key={doc.id} className={`card group grid min-h-[190px] cursor-pointer content-start gap-3 p-4 text-sm transition ${active ? "border-teal-300/45 bg-teal-400/10" : "opacity-60 grayscale hover:opacity-85"}`}>
-                        <input className="sr-only" type="checkbox" checked={selectedDocs.includes(doc.id)} onChange={(e) => setSelectedDocs(e.target.checked ? [...selectedDocs, doc.id] : selectedDocs.filter((id) => id !== doc.id))} />
+                      <article key={doc.id} className={`card group grid min-h-[190px] content-start gap-3 p-4 text-sm transition ${active ? "border-teal-300/45 bg-teal-400/10" : "opacity-60 grayscale hover:opacity-85"}`}>
                         <span className="flex items-start justify-between gap-3">
                           <span className="flex min-w-0 items-center gap-3">
-                            <span className={`grid h-11 w-11 shrink-0 place-items-center rounded-2xl border-2 transition ${active ? "border-teal-300 bg-teal-400 text-zinc-950 shadow-[0_0_18px_rgba(45,212,191,0.22)]" : "border-white/15 bg-white/5 text-zinc-500"}`}>
+                            <button
+                              type="button"
+                              onClick={() => setSelectedDocs(active ? selectedDocs.filter((id) => id !== doc.id) : [...selectedDocs, doc.id])}
+                              className={`grid h-11 w-11 shrink-0 place-items-center rounded-2xl border-2 transition ${active ? "border-teal-300 bg-teal-400 text-zinc-950 shadow-[0_0_18px_rgba(45,212,191,0.22)]" : "border-white/15 bg-white/5 text-zinc-500 hover:border-teal-300/45 hover:bg-teal-400/10"}`}
+                              title={active ? "Desactivar documento" : "Activar documento"}
+                              aria-label={active ? "Desactivar documento" : "Activar documento"}
+                              aria-pressed={active}
+                            >
                               {active ? <Check size={24} strokeWidth={3.5} /> : ""}
-                            </span>
+                            </button>
                             <DocumentFileIcon extension={doc.extension} />
                           </span>
-                          <button type="button" onClick={(event) => { event.preventDefault(); void removeDocument(doc.id); }} className="grid h-12 w-12 shrink-0 place-items-center rounded-xl border border-rose-300/35 bg-rose-500/10 text-rose-300 transition hover:border-rose-300/70 hover:bg-rose-500/18" title="Eliminar documento" aria-label="Eliminar documento"><Trash2 size={21} /></button>
+                          <button type="button" onClick={() => void removeDocument(doc.id)} className="grid h-12 w-12 shrink-0 place-items-center rounded-xl border border-rose-300/35 bg-rose-500/10 text-rose-300 transition hover:border-rose-300/70 hover:bg-rose-500/18" title="Eliminar documento" aria-label="Eliminar documento"><Trash2 size={21} /></button>
                         </span>
                         <span className="min-w-0">
                           <span className="block truncate text-base font-bold">{doc.originalName}</span>
@@ -1893,7 +1899,7 @@ function DashboardExperience({
                             aiEnabled={aiDocumentTopicsEnabled}
                           />
                         )}
-                      </label>
+                      </article>
                       );
                     })}
                   </div>
@@ -2193,9 +2199,11 @@ function DashboardCharts({ evaluations, chartEvaluations, evaluationTotal, histo
   const [chartReady, setChartReady] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [chartWidth, setChartWidth] = useState(0);
+  const [chartHeight, setChartHeight] = useState(0);
   const chartFrameRef = useRef<HTMLDivElement | null>(null);
   const fallbackChartWidth = typeof window !== "undefined" ? Math.max(360, Math.min(1400, window.innerWidth - 420)) : 720;
   const measuredChartWidth = chartWidth || fallbackChartWidth;
+  const measuredChartHeight = chartHeight || (compactVertical ? 288 : 420);
   const compactChart = compactVertical || measuredChartWidth < 640;
   const targetBarSlot = compactChart ? 92 : 58;
   const visibleBarCount = Math.max(compactChart ? 4 : 6, Math.min(40, Math.floor(measuredChartWidth / targetBarSlot)));
@@ -2217,9 +2225,14 @@ function DashboardCharts({ evaluations, chartEvaluations, evaluationTotal, histo
       window.cancelAnimationFrame(animationFrame);
       animationFrame = window.requestAnimationFrame(() => {
         const rectWidth = node.getBoundingClientRect().width;
+        const rectHeight = node.getBoundingClientRect().height;
         const nextWidth = Math.round(node.clientWidth || rectWidth || 0);
+        const nextHeight = Math.round(node.clientHeight || rectHeight || 0);
         if (nextWidth > 0) {
           setChartWidth((previous) => previous === nextWidth ? previous : nextWidth);
+        }
+        if (nextHeight > 0) {
+          setChartHeight((previous) => previous === nextHeight ? previous : nextHeight);
         }
       });
     };
@@ -2249,8 +2262,8 @@ function DashboardCharts({ evaluations, chartEvaluations, evaluationTotal, histo
         {chartEvaluations.length > 0 ? (
           <div className="min-w-0">
             <div ref={chartFrameRef} className={`${chartHeightClass} overflow-visible`}>
-              {chartReady && chartWidth > 0 && <ResponsiveContainer key={chartLayoutKey} width="100%" height="100%" minWidth={1} minHeight={1}>
-                <BarChart data={visibleChartEvaluations} margin={{ top: 18, right: 10, left: 0, bottom: verticalAxisLabels ? 8 : compactChart ? 12 : 18 }} barCategoryGap={compactChart ? 12 : 14} onClick={(state: any) => {
+              {chartReady && chartWidth > 0 && chartHeight > 0 && (
+                <BarChart key={chartLayoutKey} width={measuredChartWidth} height={measuredChartHeight} data={visibleChartEvaluations} margin={{ top: 18, right: 10, left: 0, bottom: verticalAxisLabels ? 8 : compactChart ? 12 : 18 }} barCategoryGap={compactChart ? 12 : 14} onClick={(state: any) => {
                   const payload = state?.activePayload?.[0]?.payload;
                   if (payload?.id) void loadEvaluationReport(payload.id);
                 }}>
@@ -2268,7 +2281,7 @@ function DashboardCharts({ evaluations, chartEvaluations, evaluationTotal, histo
                     <LabelList dataKey="grade" content={<GradeBarLabel />} />
                   </Bar>
                 </BarChart>
-              </ResponsiveContainer>}
+              )}
             </div>
           </div>
         ) : <div className="grid h-52 place-items-center rounded-xl border border-dashed border-white/10 text-sm text-zinc-500">Aun no hay estadisticas para graficar.</div>}
