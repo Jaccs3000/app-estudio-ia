@@ -614,10 +614,25 @@ section.panel:nth-of-type(4) {
 
 .correct-answer-pulse {
   position: relative;
+  overflow: hidden;
   animation: correct-answer-pulse 0.9s ease-in-out 4;
 }
 
+.correct-answer-pulse::before {
+  content: "";
+  pointer-events: none;
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  border-radius: inherit;
+  background: #dc2626;
+  opacity: 0;
+  animation: correct-answer-pulse-fill 0.9s ease-in-out 4;
+}
+
 .correct-answer-pulse * {
+  position: relative;
+  z-index: 1;
   animation: correct-answer-pulse-text 0.9s ease-in-out 4;
 }
 
@@ -625,12 +640,8 @@ section.panel:nth-of-type(4) {
   background-image: none;
 }
 
-.light .correct-answer-pulse.correct-answer-pulse {
-  animation-name: correct-answer-pulse-light;
-}
-
-.light .correct-answer-pulse.correct-answer-pulse * {
-  animation-name: correct-answer-pulse-text-light;
+.light .correct-answer-pulse::before {
+  animation-name: correct-answer-pulse-fill-light;
 }
 
 @keyframes correct-answer-pulse {
@@ -662,6 +673,18 @@ section.panel:nth-of-type(4) {
   }
 }
 
+@keyframes correct-answer-pulse-fill {
+  0%, 100% {
+    opacity: 0;
+  }
+  38% {
+    opacity: 1;
+  }
+  72% {
+    opacity: 0;
+  }
+}
+
 @keyframes correct-answer-pulse-text {
   0%, 100% {
     color: inherit;
@@ -674,44 +697,14 @@ section.panel:nth-of-type(4) {
   }
 }
 
-@keyframes correct-answer-pulse-light {
+@keyframes correct-answer-pulse-fill-light {
   0%, 100% {
-    border-color: rgba(100, 116, 139, 0.28) !important;
-    background: rgba(226, 232, 240, 0.9) !important;
-    background-image: none !important;
-    color: #64748b !important;
-    opacity: 0.58;
-    box-shadow: none;
+    opacity: 0;
   }
   38% {
-    border-color: #dc2626 !important;
-    background: #dc2626 !important;
-    background-image: none !important;
-    color: #ffffff !important;
     opacity: 1;
-    box-shadow:
-      0 0 0 5px rgba(220, 38, 38, 0.32),
-      0 0 42px rgba(220, 38, 38, 0.7),
-      inset 0 0 0 2px rgba(255, 255, 255, 0.72);
   }
   72% {
-    border-color: rgba(100, 116, 139, 0.28) !important;
-    background: rgba(226, 232, 240, 0.9) !important;
-    background-image: none !important;
-    color: #64748b !important;
-    opacity: 0.48;
-    box-shadow: none;
-  }
-}
-
-@keyframes correct-answer-pulse-text-light {
-  0%, 100% {
-    color: inherit;
-  }
-  38% {
-    color: #ffffff !important;
-  }
-  72% {
-    color: #64748b !important;
+    opacity: 0;
   }
 }
