@@ -617,27 +617,44 @@ section.panel:nth-of-type(4) {
   animation: correct-answer-pulse 0.9s ease-in-out 4;
 }
 
+.correct-answer-pulse * {
+  animation: correct-answer-pulse-text 0.9s ease-in-out 4;
+}
+
 @keyframes correct-answer-pulse {
   0%, 100% {
     border-color: rgba(255, 255, 255, 0.1);
+    background: rgba(255, 255, 255, 0.045);
     box-shadow: none;
+    opacity: 0.58;
   }
-  20% {
-    border-color: #ff1744;
-    background: #ff1744;
+  38% {
+    border-color: #dc2626;
+    background: #dc2626;
     color: #ffffff;
+    opacity: 1;
     box-shadow:
-      0 0 0 5px rgba(255, 23, 68, 0.42),
-      0 0 46px rgba(255, 23, 68, 0.95),
+      0 0 0 5px rgba(220, 38, 38, 0.42),
+      0 0 46px rgba(220, 38, 38, 0.9),
       inset 0 0 0 2px rgba(255, 255, 255, 0.78);
   }
-  55% {
-    border-color: #ffea00;
-    background: #ffea00;
-    color: #111827;
-    box-shadow:
-      0 0 0 5px rgba(255, 234, 0, 0.38),
-      0 0 42px rgba(255, 234, 0, 0.9),
-      inset 0 0 0 2px rgba(17, 24, 39, 0.25);
+  72% {
+    border-color: rgba(148, 163, 184, 0.28);
+    background: rgba(71, 85, 105, 0.22);
+    color: rgba(226, 232, 240, 0.64);
+    opacity: 0.48;
+    box-shadow: none;
+  }
+}
+
+@keyframes correct-answer-pulse-text {
+  0%, 100% {
+    color: inherit;
+  }
+  38% {
+    color: #ffffff;
+  }
+  72% {
+    color: rgba(226, 232, 240, 0.64);
   }
 }
